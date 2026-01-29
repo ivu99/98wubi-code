@@ -288,7 +288,7 @@ function date_translator(input, seg)
 			}
 		-- Candidate(type, start, end, text, comment)
 		for i =1,#dates do
-			 yield(Candidate(keyword, seg.start, seg._end, dates[i], "〔日期〕"))
+			 yield(Candidate(keyword, seg.start, seg._end, dates[i], border_began .. "日期" .. border_end))
 		end
 		dates = nil
 	end
@@ -303,55 +303,98 @@ function time_translator(input, seg)
 			,os.date("%Y-%m-%d " .. format_Time() .. "%I:%M")
 			}
 		for i =1,#times do
-			yield(Candidate(keyword, seg.start, seg._end, times[i], "〔时间〕"))
+			yield(Candidate(keyword, seg.start, seg._end, times[i], border_began .. "时间" .. border_end))
 		end
 		times = nil
 	end
 end
-
--- 农历日期
+--------------------历新
 function lunar_translator(input, seg)
-	local keyword = rv_var["nl_var"]
-	if (input == keyword) then
-		local lunar = {
-				{Date2LunarDate(os.date("%Y%m%d")) .. JQtest(os.date("%Y%m%d")),"〔公历⇉农历〕"}
-				,{Date2LunarDate(os.date("%Y%m%d")) .. GetLunarSichen(os.date("%H"),1),"〔公历⇉农历〕"}
-				,{lunarJzl(os.date("%Y%m%d%H")),"〔公历⇉干支〕"}
-				,{LunarDate2Date(os.date("%Y%m%d"),0),"〔农历⇉公历〕"}
-			}
-		local leapDate={LunarDate2Date(os.date("%Y%m%d"),1).."（闰）","〔农历⇉公历〕"}
-		if string.match(leapDate[1],"^(%d+)")~=nil then table.insert(lunar,leapDate) end
-		for i =1,#lunar do
-			yield(Candidate(keyword, seg.start, seg._end, lunar[i][1], lunar[i][2]))
-		end
-		lunar = nil
-	end
+    local keyword = rv_var["nl_var"]
+    if (input == keyword) then
+        -- 1. 先获取公历转农历的结果表（包含多个农历日期格式的字段）
+        local todayLunar = Date2LunarDate(os.date("%Y%m%d"))
+        -- 2. 从表中提取需要的农历日期字符串（例如 lunarDate_1: "癸卯年四月十一"）
+        --    如果表为空或字段不存在，使用默认值 "未知农历日期"
+        local lunarStr = todayLunar and todayLunar.lunarDate_1 or "未知农历日期"
+
+        -- 3. 用提取的字符串（lunarStr）替代原表进行拼接
+        local lunar = {
+            {lunarStr .. JQtest(os.date("%Y%m%d")), border_began .. "公历⇉农历" .. border_end},
+            {lunarStr .. GetLunarSichen(os.date("%H"), 1), border_began .. "公历⇉农历" .. border_end},
+            {lunarJzl(os.date("%Y%m%d%H")), border_began .. "公历⇉干支" .. border_end},
+            {LunarDate2Date(os.date("%Y%m%d"), 0), border_began .. "农历⇉公历" .. border_end}
+        }
+
+        -- 处理闰月情况（确保 LunarDate2Date 返回字符串）
+        local leapDate = {LunarDate2Date(os.date("%Y%m%d"), 1) .. "（闰）", border_began .. "农历⇉公历" .. border_end}
+        if string.match(leapDate[1], "^(%d+)") ~= nil then  -- 检查是否为有效日期字符串
+            table.insert(lunar, leapDate)
+        end
+
+        -- 生成候选词
+        for i = 1, #lunar do
+            yield(Candidate(keyword, seg.start, seg._end, lunar[i][1], lunar[i][2]))
+        end
+        lunar = nil  -- 释放内存
+    end
 end
 
 local function QueryLunarInfo(date)
-	local str,LunarDate,LunarGz,result,DateTime
-	date=tostring(date) result={}
-	str = date:gsub("^(%u+)","")
-	if string.match(str,"^(20)%d%d+$")~=nil or string.match(str,"^(19)%d%d+$")~=nil then
-		if string.len(str)==4 then str=str..string.sub(os.date("%m%d%H"),1) elseif string.len(str)==5 then str=str..string.sub(os.date("%m%d%H"),2) elseif string.len(str)==6 then str=str..string.sub(os.date("%m%d%H"),3) elseif string.len(str)==7 then str=str..string.sub(os.date("%m%d%H"),4)
-		elseif string.len(str)==8 then str=str..string.sub(os.date("%m%d%H"),5) elseif string.len(str)==9 then str=str..string.sub(os.date("%m%d%H"),6) else str=string.sub(str,1,10) end
-		if tonumber(string.sub(str,5,6))>12 or tonumber(string.sub(str,5,6))<1 or tonumber(string.sub(str,7,8))>31 or tonumber(string.sub(str,7,8))<1 or tonumber(string.sub(str,9,10))>24 then return result end
-		LunarDate=Date2LunarDate(str)  LunarGz=lunarJzl(str)  DateTime=LunarDate2Date(str,0)
-		if LunarGz~=nil then
-			result={
-				{CnDate_translator(string.sub(str,1,8)),"〔中文日期〕"}
-				,{LunarDate,"〔公历⇉农历〕"}
-				,{LunarGz,"〔公历⇉干支〕"}
-			}
-			if tonumber(string.sub(str,7,8))<31 then
-				table.insert(result,{DateTime,"〔农历⇉公历〕"})
-				local leapDate={LunarDate2Date(str,1).."（闰）","〔农历⇉公历〕"}
-				if string.match(leapDate[1],"^(%d+)")~=nil then table.insert(result,leapDate) end
-			end
-		end
-	end
+    local str, LunarDate, LunarGz, result, DateTime
+    date = tostring(date)
+    result = {}
+    str = date:gsub("^(%u+)","")  -- 移除开头的大写字母
 
-	return result
+    -- 仅处理 19/20 开头的年份（如 19xx 或 20xx）
+    if string.match(str,"^(20)%d%d+$")~=nil or string.match(str,"^(19)%d%d+$")~=nil then
+        -- 补全日期（原逻辑）
+        if string.len(str)==4 then str=str..string.sub(os.date("%m%d%H"),1)
+        elseif string.len(str)==5 then str=str..string.sub(os.date("%m%d%H"),2)
+        elseif string.len(str)==6 then str=str..string.sub(os.date("%m%d%H"),3)
+        elseif string.len(str)==7 then str=str..string.sub(os.date("%m%d%H"),4)
+        elseif string.len(str)==8 then str=str..string.sub(os.date("%m%d%H"),5)
+        elseif string.len(str)==9 then str=str..string.sub(os.date("%m%d%H"),6)
+        else str=string.sub(str,1,10) end
+
+        -- 新增：校验月份（01-12）和日期（01-31）
+        local year = tonumber(string.sub(str,1,4))
+        local month = tonumber(string.sub(str,5,6)) or 0
+        local day = tonumber(string.sub(str,7,8)) or 0
+        if month < 1 or month > 12 or day < 1 or day > 31 then
+            return result  -- 无效日期，直接返回空结果
+        end
+
+        -- 原逻辑：继续处理有效日期
+        LunarDate = Date2LunarDate(str)
+        LunarGz = lunarJzl(str)  -- 假设 lunarJzl 需要公历日期的 YYYYMMDD 格式
+        DateTime = LunarDate2Date(str, 0)
+
+        if LunarGz ~= nil and LunarDate ~= nil then
+            -- 确保 LunarDate 包含必要字段（如 month、day）
+            if not LunarDate.month or not LunarDate.day then
+                return result  -- 字段缺失，返回空结果
+            end
+
+            -- 提取农历日期字符串（确保非 nil）
+            local lunarStr = LunarDate.lunarDate_1 or "未知农历日期"
+            result = {
+                {CnDate_translator(string.sub(str,1,8)), border_began .. "中文日期" .. border_end},
+                {lunarStr, border_began .. "公历⇉农历" .. border_end},  -- 确保是字符串
+                {LunarGz, border_began .. "公历⇉干支" .. border_end}
+            }
+
+            -- 农历转公历和闰月处理（原逻辑）
+            if day < 31 then  -- 原逻辑：日期小于31才处理
+                table.insert(result, {DateTime, border_began .. "农历⇉公历" .. border_end})
+                local leapDate = {LunarDate2Date(str,1) .. "（闰）", border_began .. "农历⇉公历" .. border_end}
+                if string.match(leapDate[1], "^(%d+)")~=nil then  -- 校验闰日期有效性
+                    table.insert(result, leapDate)
+                end
+            end
+        end
+    end
+    return result
 end
 
 -- 农历查询
@@ -391,7 +434,7 @@ function week_translator(input, seg)
 			, os.date("%Y年%m月%d日").." "..format_week(0).." "..os.date("%H:%M:%S")
 			}
 		for i =1,#weeks do
-			yield(Candidate(keyword, seg.start, seg._end, weeks[i], "〔星期〕"))
+			yield(Candidate(keyword, seg.start, seg._end, weeks[i], border_began .. "星期" .. border_end))
 		end
 		weeks = nil
 	end
@@ -403,7 +446,7 @@ function Jq_translator(input, seg)
 	if (input == keyword) then
 		local jqs = GetNowTimeJq(os.date("%Y%m%d"))
 		for i =1,#jqs do
-			yield(Candidate(keyword, seg.start, seg._end, jqs[i], "〔节气〕"))
+			yield(Candidate(keyword, seg.start, seg._end, jqs[i], border_began .. "节气" .. border_end))
 		end
 		jqs = nil
 	end
@@ -428,7 +471,7 @@ function longstring_translator(input, seg)	--编码为小写字母开头为过�
 				strings=hotstring_obj[str:lower(str)]
 				if type(strings)== "table" then
 					for i =1,#strings do
-						if strings[i][2]~="" then m="〔".. strings[i][2].."〕" else m="" end
+						if strings[i][2]~="" then m=border_began .. "".. strings[i][2].."" .. border_end else m="" end
 						yield(Candidate(input, seg.start, seg._end, strings[i][1],m))
 					end
 				end
@@ -458,7 +501,7 @@ local function set_switch_keywords(input, seg,env)
 	local trad_mode=env.engine.context:get_option(trad_keyword)
 
 	if input == rv_var.switch_keyword and #candidate_keywords>0 or input == rv_var.switch_schema and #enable_schema_list>0 and trad_mode then
-		if schema_name then segment.prompt =" 〔 当前方案："..schema_name.." 〕" end
+		if schema_name then segment.prompt =" 〔 当前方案："..schema_name.." " .. border_end end
 		local cand =nil
 		local seg_text=""
 		for i =1,#candidate_keywords do
